@@ -343,6 +343,7 @@ function App() {
               let dateString = '';
               let timeZoneName = '';
               let hour = 12;
+              let isSummerTime = false;
 
               try {
                 const locationLang = getLanguageFromCountryCode(data.coords?.countryCode);
@@ -376,6 +377,23 @@ function App() {
                   timeZone: tz,
                   timeZoneName: 'long'
                 }).format(currentTime).split(', ')[1] || tz;
+
+                const getOffsetMinutes = (date: Date, tzId: string) => {
+                  const ts = Math.floor(date.getTime() / 1000) * 1000;
+                  const fmt = new Intl.DateTimeFormat('en-US', {
+                    timeZone: tzId,
+                    year: 'numeric', month: '2-digit', day: '2-digit',
+                    hour: '2-digit', minute: '2-digit', second: '2-digit',
+                    hourCycle: 'h23'
+                  });
+                  const p = Object.fromEntries(fmt.formatToParts(new Date(ts)).map(({ type, value }) => [type, value]));
+                  return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - ts) / 60000);
+                };
+                const year = currentTime.getUTCFullYear();
+                const janOffset = getOffsetMinutes(new Date(Date.UTC(year, 0, 1)), tz);
+                const julOffset = getOffsetMinutes(new Date(Date.UTC(year, 6, 1)), tz);
+                const nowOffset = getOffsetMinutes(currentTime, tz);
+                isSummerTime = janOffset !== julOffset && nowOffset > Math.min(janOffset, julOffset);
               } catch (e) {
                 // Fallback if timezone is invalid
                 timeString = currentTime.toLocaleTimeString();
@@ -388,22 +406,6 @@ function App() {
               else if (hour >= 12 && hour < 17) timeOfDayGreeting = 'Good Afternoon';
               else if (hour >= 17 && hour < 22) timeOfDayGreeting = 'Good Evening';
               else timeOfDayGreeting = 'Good Night';
-
-              const getOffsetMs = (date: Date, tzId: string) => {
-                const fmt = new Intl.DateTimeFormat('en-US', {
-                  timeZone: tzId,
-                  year: 'numeric', month: '2-digit', day: '2-digit',
-                  hour: '2-digit', minute: '2-digit', second: '2-digit',
-                  hour12: false
-                });
-                const p = Object.fromEntries(fmt.formatToParts(date).map(({ type, value }) => [type, value]));
-                return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - date.getTime();
-              };
-              const year = currentTime.getFullYear();
-              const janOffset = getOffsetMs(new Date(year, 0, 1), tz);
-              const julOffset = getOffsetMs(new Date(year, 6, 1), tz);
-              const nowOffset = getOffsetMs(currentTime, tz);
-              const isSummerTime = janOffset !== julOffset && nowOffset !== Math.min(janOffset, julOffset);
 
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
