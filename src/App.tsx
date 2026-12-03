@@ -69,6 +69,7 @@ function App() {
   const [selectedChannel, setSelectedChannel] = useState<any | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(0.15);
+  const [failedFavicons, setFailedFavicons] = useState<Record<string, boolean>>({});
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
@@ -715,8 +716,17 @@ function App() {
                     <div className="now-playing">
                       <span className="label">Now Playing</span>
                       <div className="now-playing-title">
-                        {selectedChannel.favicon && (
-                          <img src={selectedChannel.favicon} alt="" className="station-favicon" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+                        {selectedChannel.favicon && !failedFavicons[selectedChannel.favicon] && (
+                          <img
+                            key={selectedChannel.favicon}
+                            src={selectedChannel.favicon}
+                            alt=""
+                            className="station-favicon"
+                            onError={() => {
+                              const url = selectedChannel.favicon;
+                              setFailedFavicons(prev => (prev[url] ? prev : { ...prev, [url]: true }));
+                            }}
+                          />
                         )}
                         {selectedChannel.homepage ? (
                           <a href={selectedChannel.homepage} target="_blank" rel="noopener noreferrer" className="value truncate station-homepage-link">{selectedChannel.title}</a>
