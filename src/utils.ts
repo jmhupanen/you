@@ -23,46 +23,211 @@ function getGPUInfo(): string | null {
   }
 }
 
+const AD_BAIT_URLS = [
+  'https://ib.adnxs.com/ut/v3/prebid',
+  'https://aax.amazon-adsystem.com/e/dtb/bid',
+  'https://cdn.carbonads.com/carbon.js',
+  'https://googleads.g.doubleclick.net/pagead/id',
+  'https://pagead2.googlesyndication.com/pagead/gen_204',
+  'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',
+];
+
+const CONNECTIVITY_CHECK_URLS = [
+  'https://get.geojs.io/v1/ip/geo.json',
+  'https://api.open-meteo.com/v1/forecast?latitude=0&longitude=0',
+  'https://raw.githubusercontent.com/novellac/multilanguage-hello-json/master/hello.json',
+];
+
+function raceTrue(checks: Promise<boolean>[]): Promise<boolean> {
+  if (checks.length === 0) return Promise.resolve(false);
+  return new Promise<boolean>(resolve => {
+    let remaining = checks.length;
+    let settled = false;
+
+    for (const check of checks) {
+      check
+        .then(result => {
+          if (settled) return;
+          if (result) {
+            settled = true;
+            resolve(true);
+            return;
+          }
+          remaining -= 1;
+          if (remaining === 0) {
+            settled = true;
+            resolve(false);
+          }
+        })
+        .catch(() => {
+          if (settled) return;
+          remaining -= 1;
+          if (remaining === 0) {
+            settled = true;
+            resolve(false);
+          }
+        });
+    }
+  });
+}
+
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs: number,
+  parentSignal: AbortSignal,
+): Promise<'ok' | 'blocked' | 'aborted'> {
+  if (parentSignal.aborted) return 'aborted';
+
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    res.body?.cancel().catch(() => {});
+    return 'ok';
+  } catch {
+    if (controller.signal.aborted) return 'aborted';
+    return 'blocked';
+  } finally {
+    clearTimeout(timer);
+    parentSignal.removeEventListener('abort', onParentAbort);
+  }
+}
+
+async function hasInternetAccess(parentSignal: AbortSignal): Promise<boolean> {
+  if (!navigator.onLine || parentSignal.aborted) return false;
+  return raceTrue(
+    CONNECTIVITY_CHECK_URLS.map(url =>
+      fetchWithTimeout(url, 4000, parentSignal).then(result => result === 'ok'),
+    ),
+  );
+}
+
+// Generic cosmetic filters in uBlock Origin are injected asynchronously by domSurveyor,
+// so poll briefly instead of checking only after two animation frames.
+function checkCosmeticBlocked(parentSignal: AbortSignal): Promise<boolean> {
+  if (parentSignal.aborted || !document.body) return Promise.resolve(false);
+
+  return new Promise<boolean>(resolve => {
+    const el = document.createElement('div');
+    el.className = 'adsbox pub_300x250 pub_300x250m pub_728x90 text-ad textAd text_ad ad-banner banner-ad adsbygoogle';
+    el.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:10px;height:10px;pointer-events:none;';
+    document.body.appendChild(el);
+
+    let settled = false;
+    let rafId = 0;
+
+    const cleanup = () => {
+      parentSignal.removeEventListener('abort', onAbort);
+      cancelAnimationFrame(rafId);
+      clearInterval(pollTimer);
+      clearTimeout(maxTimer);
+      el.remove();
+    };
+
+    const finish = (detected: boolean) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(detected);
+    };
+
+    const isHidden = () => {
+      if (!el.isConnected || el.offsetHeight === 0 || el.offsetWidth === 0) return true;
+      const style = getComputedStyle(el);
+      return style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0';
+    };
+
+    const evaluate = () => {
+      if (isHidden()) finish(true);
+    };
+
+    const onAbort = () => finish(false);
+    parentSignal.addEventListener('abort', onAbort, { once: true });
+
+    rafId = requestAnimationFrame(evaluate);
+    const pollTimer = setInterval(evaluate, 50);
+    const maxTimer = setTimeout(() => finish(isHidden()), 600);
+  });
+}
+
+// Probe ad endpoints that do not use script redirect surrogates; confirm online connectivity
+// via non-ad control URLs so offline states do not produce false positives.
+async function checkNetworkBlocked(parentSignal: AbortSignal): Promise<boolean> {
+  if (!navigator.onLine || parentSignal.aborted) return false;
+
+  const anyBaitBlocked = await raceTrue(
+    AD_BAIT_URLS.map(url =>
+      fetchWithTimeout(url, 3000, parentSignal).then(result => result === 'blocked'),
+    ),
+  );
+
+  if (!anyBaitBlocked || parentSignal.aborted) return false;
+  return hasInternetAccess(parentSignal);
+}
+
+async function checkScriptBlocked(parentSignal: AbortSignal): Promise<boolean> {
+  if (!navigator.onLine || parentSignal.aborted) return false;
+
+  const result = await new Promise<'blocked' | 'surrogate' | 'ok' | 'aborted'>(resolve => {
+    const s = document.createElement('script');
+    s.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js';
+
+    let settled = false;
+    const finish = (status: 'blocked' | 'surrogate' | 'ok' | 'aborted') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      parentSignal.removeEventListener('abort', onAbort);
+      s.onload = null;
+      s.onerror = null;
+      s.remove();
+      resolve(status);
+    };
+
+    const onAbort = () => finish('aborted');
+    const timer = setTimeout(() => finish('aborted'), 3000);
+    parentSignal.addEventListener('abort', onAbort, { once: true });
+
+    s.onerror = () => finish('blocked');
+    s.onload = () => {
+      const adsg = (window as any).adsbygoogle;
+      const pushStr = typeof adsg?.push === 'function'
+        ? adsg.push.toString().replace(/\s+/g, '')
+        : '';
+      const isSurrogate =
+        pushStr === 'function(){}' ||
+        pushStr.includes('enable_page_level_ads') ||
+        pushStr.includes('noopfn');
+      finish(isSurrogate ? 'surrogate' : 'ok');
+    };
+
+    document.head.appendChild(s);
+  });
+
+  if (result === 'surrogate') return true;
+  if (result === 'blocked' && !parentSignal.aborted) {
+    return hasInternetAccess(parentSignal);
+  }
+  return false;
+}
+
 async function checkAdBlocker(): Promise<boolean> {
-  const [cosmeticBlocked, surrogateBlocked] = await Promise.all([
-    // 1. CSS cosmetic filter check — double-rAF ensures uBlock's injected CSS has been applied.
-    new Promise<boolean>(resolve => {
-      const el = document.createElement('div');
-      el.className = 'adsbygoogle adsbox pub_300x250';
-      el.style.cssText = 'display:block;position:absolute;left:-9999px;top:-9999px;height:1px;width:1px;';
-      document.body.appendChild(el);
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        resolve(el.offsetHeight === 0 || getComputedStyle(el).display === 'none');
-        el.remove();
-      }));
-    }),
-
-    // 2. Surrogate content check — uBlock replaces adsbygoogle.js with a stub whose push()
-    //    contains the literal string 'enable_page_level_ads' (readable surrogate logic).
-    //    The real minified push is a tiny delegation wrapper with no such readable strings.
-    //    'noopfn' is an internal uBlock helper that can never appear in Google's real code.
-    new Promise<boolean>(resolve => {
-      const s = document.createElement('script');
-      s.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js';
-      const t = setTimeout(() => { s.remove(); resolve(false); }, 3000);
-      s.onerror = () => { clearTimeout(t); s.remove(); resolve(true); };
-      s.onload = () => {
-        clearTimeout(t); s.remove();
-        const adsg = (window as any).adsbygoogle;
-        const pushStr = typeof adsg?.push === 'function'
-          ? adsg.push.toString().replace(/\s+/g, '')
-          : '';
-        resolve(
-          pushStr === 'function(){}' ||                // current uBlock surrogate: empty push
-          pushStr.includes('enable_page_level_ads') || // older surrogate variants
-          pushStr.includes('noopfn')                   // older surrogate variants
-        );
-      };
-      document.head.appendChild(s);
-    }),
+  const controller = new AbortController();
+  const detected = await raceTrue([
+    checkCosmeticBlocked(controller.signal),
+    checkNetworkBlocked(controller.signal),
+    checkScriptBlocked(controller.signal),
   ]);
-
-  return cosmeticBlocked || surrogateBlocked;
+  controller.abort();
+  return detected;
 }
 
 export async function getFingerprint() {
