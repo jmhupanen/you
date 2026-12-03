@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { getFingerprint, getLocation, getWeather, getGreeting, getCommonNames, getLocalStations, getLanguageFromCountryCode } from './utils';
 import { Globe, Wind, Thermometer, Monitor, Cpu, MapPin, Loader2, Radio, Play, Pause, Volume2, VolumeX, RefreshCw, Network, Compass, BatteryCharging, Battery, Clock, Moon, Sun, ShieldAlert } from 'lucide-react';
 import { FaWindows, FaApple, FaLinux, FaAndroid } from 'react-icons/fa';
@@ -737,7 +737,7 @@ function App() {
                         max="1"
                         step="0.01"
                         value={volume}
-                        onChange={(e) => setVolume(parseFloat(e.target.value))}
+                        onInput={(e) => setVolume(parseFloat(e.currentTarget.value))}
                         className="volume-slider"
                       />
                     </div>
