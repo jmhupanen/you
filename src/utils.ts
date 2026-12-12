@@ -257,6 +257,17 @@ export async function getFingerprint() {
   };
 }
 
+function parseCoordinate(value: unknown, max: number): number | null {
+  if (typeof value === 'string' && value.trim() !== '') value = Number(value);
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= max ? value : null;
+}
+
+function parseCoordinates(latitude: unknown, longitude: unknown) {
+  const lat = parseCoordinate(latitude, 90);
+  const lon = parseCoordinate(longitude, 180);
+  return lat !== null && lon !== null ? { lat, lon } : null;
+}
+
 export async function getLocation(): Promise<{ lat: number, lon: number, countryCode?: string, country?: string, ip?: string, isp?: string, city?: string, region?: string, timezone?: string }> {
   const geoRes = await fetch('https://get.geojs.io/v1/ip/geo.json');
   if (!geoRes.ok) throw new Error('Failed to fetch from GeoJS API');
@@ -269,22 +280,23 @@ export async function getLocation(): Promise<{ lat: number, lon: number, country
   const city = geoData.city || null;
   const region = geoData.region || null;
   const timezone = geoData.timezone || null;
-  const lat = geoData.latitude ? parseFloat(geoData.latitude) : null;
-  const lon = geoData.longitude ? parseFloat(geoData.longitude) : null;
-
-  if (lat !== null && lon !== null && !isNaN(lat) && !isNaN(lon)) {
-    return { lat, lon, countryCode, country, ip, isp, city, region, timezone };
+  const location = parseCoordinates(geoData.latitude, geoData.longitude);
+  if (location) {
+    return { ...location, countryCode, country, ip, isp, city, region, timezone };
   }
 
   // Fallback: Fetch coordinates using restcountries API by country code
   if (countryCode) {
     const countryRes = await fetch(`https://restcountries.com/v3.1/alpha/${countryCode}`);
     const countryInfo = await countryRes.json();
-    const coords = countryInfo[0].capitalInfo?.latlng || countryInfo[0].latlng || [0, 0];
+    const capital = countryInfo[0].capitalInfo?.latlng;
+    const center = countryInfo[0].latlng;
+    const fallback = parseCoordinates(capital?.[0], capital?.[1]) ?? parseCoordinates(center?.[0], center?.[1]);
+    if (!fallback) throw new Error('Missing country coordinates');
     const countryName = countryInfo[0].name?.common || countryCode;
     // Note: timezone from restcountries might be an array, but we'll try to keep it simple
     const timezone = countryInfo[0].timezones?.[0] || null;
-    return { lat: coords[0], lon: coords[1], countryCode, country: countryName, ip, isp, city, region, timezone };
+    return { ...fallback, countryCode, country: countryName, ip, isp, city, region, timezone };
   }
 
   throw new Error('Could not determine location from GeoJS API');
@@ -372,27 +384,27 @@ export async function getLocalStations(countryCode: string, lat: number, lon: nu
     if (!res.ok) throw new Error('Fetch stations failed');
     const stations: any[] = await res.json();
 
+    const listener = parseCoordinates(lat, lon);
     const withDist = stations.map(s => {
-      const sLat = parseFloat(s.latitude);
-      const sLon = parseFloat(s.longitude);
-      const distance = (!isNaN(sLat) && sLat !== 0 && !isNaN(sLon) && sLon !== 0)
-        ? haversineDistance(lat, lon, sLat, sLon)
+      const station = parseCoordinates(s.geo_lat, s.geo_long);
+      const distance = listener && station
+        ? haversineDistance(listener.lat, listener.lon, station.lat, station.lon)
         : Infinity;
       return { id: s.stationuuid, title: s.name.trim(), streamUrl: s.url_resolved, country: s.country, distance, favicon: s.favicon || '', homepage: s.homepage || '' };
     });
 
+    // Prefer the nearest duplicate and preserve popularity order for ties.
+    withDist.sort((a, b) => a.distance === b.distance ? 0 : a.distance - b.distance);
     const seen = new Set<string>();
     const unique = withDist.filter(s => {
-      const key = s.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const name = s.title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+      const key = name || 'id:' + s.id;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
 
-    const withGeo = unique.filter(s => s.distance !== Infinity).sort((a, b) => a.distance - b.distance);
-    const withoutGeo = unique.filter(s => s.distance === Infinity);
-
-    return [...withGeo, ...withoutGeo].slice(0, limit);
+    return unique.slice(0, limit);
   } catch (err) {
     console.error('Error fetching local stations', err);
     return [];

@@ -181,7 +181,7 @@ function App() {
 
   // Load local radio stations when coordinates are found
   useEffect(() => {
-    if (data?.coords?.lat && data?.coords?.lon && data?.coords?.countryCode) {
+    if (data?.coords?.countryCode && Number.isFinite(data.coords.lat) && Number.isFinite(data.coords.lon)) {
       async function loadStations() {
         const stations = await getLocalStations(data.coords.countryCode, data.coords.lat, data.coords.lon);
         setChannels(stations);

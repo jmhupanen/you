@@ -13,13 +13,13 @@ A single-page app that reveals what your browser exposes about you — your devi
 
 ## APIs used (all free, no keys required)
 
-| Data | Source |
-|---|---|
-| IP geolocation | [GeoJS](https://get.geojs.io) → fallback [restcountries](https://restcountries.com) |
-| Weather | [Open-Meteo](https://open-meteo.com) |
-| Local greeting | [multilanguage-hello-json](https://github.com/novellac/multilanguage-hello-json) |
-| Common names | [popular-names-by-country-dataset](https://github.com/sigpwned/popular-names-by-country-dataset) |
-| Radio streams | [Radio Browser](https://www.radio-browser.info) |
+| Data           | Source                                                                                           |
+| -------------- | ------------------------------------------------------------------------------------------------ |
+| IP geolocation | [GeoJS](https://get.geojs.io) → fallback [restcountries](https://restcountries.com)              |
+| Weather        | [Open-Meteo](https://open-meteo.com)                                                             |
+| Local greeting | [multilanguage-hello-json](https://github.com/novellac/multilanguage-hello-json)                 |
+| Common names   | [popular-names-by-country-dataset](https://github.com/sigpwned/popular-names-by-country-dataset) |
+| Radio streams  | [Radio Browser](https://www.radio-browser.info)                                                  |
 
 ## Development
 
@@ -28,6 +28,16 @@ npm run dev      # Start dev server with HMR
 npm run build    # TypeScript check + production build
 npm run preview  # Serve the production build locally
 ```
+
+## Unit tests
+
+From the project root, run the [radio unit tests](tests/radio.test.mjs) with a version of Node.js that supports running TypeScript directly (tested with Node.js 26).
+
+```bash
+node --test tests/radio.test.mjs
+```
+
+The tests use Node's built-in test runner and mock API responses, so they run offline without a dev server.
 
 ## Deployment
 
