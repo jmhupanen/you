@@ -35,7 +35,6 @@ const AD_BAIT_URLS = [
 const CONNECTIVITY_CHECK_URLS = [
   'https://get.geojs.io/v1/ip/geo.json',
   'https://api.open-meteo.com/v1/forecast?latitude=0&longitude=0',
-  'https://raw.githubusercontent.com/novellac/multilanguage-hello-json/master/hello.json',
 ];
 
 function raceTrue(checks: Promise<boolean>[]): Promise<boolean> {
@@ -198,7 +197,7 @@ async function checkScriptBlocked(parentSignal: AbortSignal): Promise<boolean> {
 
     s.onerror = () => finish('blocked');
     s.onload = () => {
-      const adsg = (window as any).adsbygoogle;
+      const adsg = (window as Window & { adsbygoogle?: { push?: unknown } }).adsbygoogle;
       const pushStr = typeof adsg?.push === 'function'
         ? adsg.push.toString().replace(/\s+/g, '')
         : '';
@@ -230,9 +229,14 @@ export async function checkAdBlocker(): Promise<boolean> {
   return detected;
 }
 
+export type Fingerprint = ReturnType<typeof getFingerprint>;
+
 export function getFingerprint() {
-  const nav = window.navigator as any;
-  const conn = (navigator as any).connection;
+  const nav = window.navigator as Navigator & {
+    deviceMemory?: number;
+    connection?: { effectiveType?: string; downlink?: number };
+  };
+  const conn = nav.connection;
 
   return {
     gpu: getGPUInfo(),
@@ -267,100 +271,113 @@ function parseCoordinates(latitude: unknown, longitude: unknown) {
 
 const REQUEST_TIMEOUT_MS = 8000;
 
-async function request(url: string, options?: { format?: 'json'; headers?: HeadersInit }): Promise<any>;
-async function request(url: string, options: { format: 'text' }): Promise<string>;
-async function request(url: string, { format = 'json', headers }: { format?: 'json' | 'text'; headers?: HeadersInit } = {}) {
+async function request<T>(url: string, headers?: HeadersInit): Promise<T> {
   // The signal also bounds reading the body if the server only sends headers.
   const response = await fetch(url, { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`${new URL(url).hostname} returned HTTP ${response.status}`);
-  return format === 'text' ? response.text() : response.json();
+  return response.json();
 }
 
-export async function getLocation(): Promise<{ lat: number, lon: number, countryCode?: string, country?: string, ip?: string, isp?: string, city?: string, region?: string, timezone?: string }> {
-  const geoData = await request('https://get.geojs.io/v1/ip/geo.json');
-  const countryCode = geoData.country_code;
-  const country = geoData.country;
-  const ip = geoData.ip || null;
-  const isp = geoData.organization_name || (geoData.organization ? geoData.organization.replace(/^AS\d+\s+/, '') : null);
-  const city = geoData.city || null;
-  const region = geoData.region || null;
-  const timezone = geoData.timezone || null;
-  const location = parseCoordinates(geoData.latitude, geoData.longitude);
-  if (location) {
-    return { ...location, countryCode, country, ip, isp, city, region, timezone };
-  }
-
-  // Fallback: Fetch coordinates using restcountries API by country code
-  if (countryCode) {
-    const countryInfo = await request(`https://restcountries.com/v3.1/alpha/${countryCode}`);
-    const capital = countryInfo[0].capitalInfo?.latlng;
-    const center = countryInfo[0].latlng;
-    const fallback = parseCoordinates(capital?.[0], capital?.[1]) ?? parseCoordinates(center?.[0], center?.[1]);
-    if (!fallback) throw new Error('Missing country coordinates');
-    const countryName = countryInfo[0].name?.common || countryCode;
-    // Note: timezone from restcountries might be an array, but we'll try to keep it simple
-    const timezone = countryInfo[0].timezones?.[0] || null;
-    return { ...fallback, countryCode, country: countryName, ip, isp, city, region, timezone };
-  }
-
-  throw new Error('Could not determine location from GeoJS API');
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-export async function getWeather(lat: number, lon: number) {
-  // Using Open-Meteo API which is free and doesn't require an API key
-  const data = await request(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`);
-  if (!Number.isFinite(data.current_weather?.temperature)) throw new Error('Missing current weather');
-  return data.current_weather;
+type GeoResponse = Partial<Record<
+  'latitude' | 'longitude' | 'country_code' | 'country' | 'ip' | 'organization_name' |
+  'organization' | 'city' | 'region' | 'timezone', unknown
+>>;
+
+interface CountryResponse {
+  capitalInfo?: { latlng?: unknown };
+  latlng?: unknown;
+  name?: { common?: unknown };
+  timezones?: unknown[];
 }
 
-export async function getGreeting(country: string) {
-  try {
-    const data = await request(`https://raw.githubusercontent.com/novellac/multilanguage-hello-json/master/hello.json`);
-    const match = Object.values(data).find((v: any) => v.country === country);
-    if (match && (match as any).hello) {
-      return (match as any).hello;
-    }
-  } catch (err) {
-    console.warn("Could not fetch greeting from multilanguage-hello-json", err);
-  }
-  return 'Hello';
+export interface DashboardLocation {
+  lat: number;
+  lon: number;
+  countryCode: string | null;
+  country: string | null;
+  ip: string | null;
+  isp: string | null;
+  city: string | null;
+  region: string | null;
+  timezone: string | null;
 }
 
-export async function getCommonNames(countryCode: string) {
-  let maleName = 'John';
-  let femaleName = 'Jane';
-  try {
-    const text = await request('https://raw.githubusercontent.com/sigpwned/popular-names-by-country-dataset/master/common-forenames-by-country.csv', { format: 'text' });
-    const lines = text.split('\n');
-    let foundM = false;
-    let foundF = false;
+function coordinatePair(pair: unknown) {
+  return Array.isArray(pair) ? parseCoordinates(pair[0], pair[1]) : null;
+}
 
-    for (const line of lines) {
-      if (line.startsWith(countryCode + ',')) {
-        const parts = line.split(',');
-        if (parts.length >= 12) {
-          const index = parts[7];
-          const gender = parts[9];
-          const name = parts[11].trim();
+export async function getLocation(): Promise<DashboardLocation> {
+  const geo = await request<GeoResponse | null>('https://get.geojs.io/v1/ip/geo.json');
+  if (!geo) throw new Error('Missing GeoJS response');
+  const code = text(geo.country_code);
+  const countryCode = code && /^[a-z]{2}$/i.test(code) ? code.toUpperCase() : null;
+  const details = {
+    countryCode,
+    country: text(geo.country),
+    ip: text(geo.ip),
+    isp: text(geo.organization_name) ?? text(geo.organization)?.replace(/^AS\d+\s+/, '') ?? null,
+    city: text(geo.city),
+    region: text(geo.region),
+    timezone: text(geo.timezone),
+  };
+  const location = parseCoordinates(geo.latitude, geo.longitude);
+  if (location) return { ...location, ...details };
+  if (!countryCode) throw new Error('Could not determine location from GeoJS API');
 
-          if (index === '1') {
-            if (gender === 'M' && !foundM) {
-              maleName = name;
-              foundM = true;
-            }
-            if (gender === 'F' && !foundF) {
-              femaleName = name;
-              foundF = true;
-            }
-          }
-        }
-      }
-      if (foundM && foundF) break;
-    }
-  } catch (err) {
-    console.warn("Could not fetch common names from CSV", err);
+  const countries = await request<CountryResponse[] | null>('https://restcountries.com/v3.1/alpha/' + countryCode);
+  const info = countries?.[0];
+  const fallback = coordinatePair(info?.capitalInfo?.latlng) ?? coordinatePair(info?.latlng);
+  if (!fallback) throw new Error('Missing country coordinates');
+  return {
+    ...fallback,
+    ...details,
+    country: text(info?.name?.common) ?? details.country ?? countryCode,
+    timezone: details.timezone ?? text(info?.timezones?.[0]),
+  };
+}
+
+interface ForecastResponse {
+  current_weather?: Partial<Record<'temperature' | 'windspeed' | 'weathercode' | 'is_day', unknown>>;
+}
+
+export interface Weather {
+  temperature: number;
+  windSpeed: number | null;
+  code: number | null;
+  isDay: boolean | null;
+}
+
+export async function getWeather(lat: number, lon: number): Promise<Weather> {
+  const data = await request<ForecastResponse | null>(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`);
+  const current = data?.current_weather;
+  if (typeof current?.temperature !== 'number' || !Number.isFinite(current.temperature)) {
+    throw new Error('Missing current weather');
   }
-  return { maleName, femaleName };
+  return {
+    temperature: current.temperature,
+    windSpeed: typeof current.windspeed === 'number' && Number.isFinite(current.windspeed) ? current.windspeed : null,
+    code: typeof current.weathercode === 'number' && Number.isInteger(current.weathercode) ? current.weathercode : null,
+    isDay: current.is_day === 1 ? true : current.is_day === 0 ? false : null,
+  };
+}
+
+type RadioResponse = Partial<Record<
+  'stationuuid' | 'name' | 'url_resolved' | 'lastcheckok' | 'hls' | 'geo_lat' |
+  'geo_long' | 'country' | 'favicon' | 'homepage', unknown
+>>;
+
+export interface Station {
+  id: string;
+  title: string;
+  streamUrl: string;
+  country: string | null;
+  distance: number;
+  favicon: string;
+  homepage: string;
 }
 
 function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -374,34 +391,40 @@ function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
   return R * c;
 }
 
-export async function getLocalStations(countryCode: string, lat: number, lon: number, limit = 20) {
+export async function getLocalStations(countryCode: string, lat: number, lon: number, limit = 20): Promise<Station[]> {
   try {
     const url = `https://de1.api.radio-browser.info/json/stations/search?countrycode=${countryCode}&limit=40&order=clickcount&reverse=true&hidebroken=true`;
-    const stations: any[] = await request(url, { headers: { 'User-Agent': 'you-app/1.0' } });
+    const stations = await request<RadioResponse[]>(url, { 'User-Agent': 'you-app/1.0' });
+    if (!Array.isArray(stations)) return [];
 
     const listener = parseCoordinates(lat, lon);
     const audio = typeof Audio === 'undefined' ? null : new Audio();
-    const available = stations.filter(s => {
-      if (s?.lastcheckok !== 1 || typeof s.url_resolved !== 'string') return false;
-      let url: URL;
+    const withDist: Station[] = [];
+    for (const s of stations) {
+      if (s?.lastcheckok !== 1) continue;
+      const id = text(s.stationuuid);
+      const streamUrl = text(s.url_resolved);
+      if (!id || !streamUrl) continue;
+      let stream: URL;
       try {
-        url = new URL(s.url_resolved);
+        stream = new URL(streamUrl);
       } catch {
-        return false;
+        continue;
       }
-      if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
-      const hls = s.hls === 1 || /\.m3u8$/i.test(url.pathname);
-      return !hls || !audio || !!audio.canPlayType('application/vnd.apple.mpegurl')
-        || !!audio.canPlayType('application/x-mpegURL');
-    });
+      if (stream.protocol !== 'https:' && stream.protocol !== 'http:') continue;
+      const hls = s.hls === 1 || /\.m3u8$/i.test(stream.pathname);
+      if (hls && audio && !audio.canPlayType('application/vnd.apple.mpegurl')
+        && !audio.canPlayType('application/x-mpegURL')) continue;
 
-    const withDist = available.map(s => {
       const station = parseCoordinates(s.geo_lat, s.geo_long);
       const distance = listener && station
         ? haversineDistance(listener.lat, listener.lon, station.lat, station.lon)
         : Infinity;
-      return { id: s.stationuuid, title: s.name.trim(), streamUrl: s.url_resolved, country: s.country, distance, favicon: s.favicon || '', homepage: s.homepage || '' };
-    });
+      withDist.push({
+        id, title: text(s.name) ?? id, streamUrl, distance,
+        country: text(s.country), favicon: text(s.favicon) ?? '', homepage: text(s.homepage) ?? '',
+      });
+    }
 
     // Prefer the nearest duplicate and preserve popularity order for ties.
     withDist.sort((a, b) => a.distance === b.distance ? 0 : a.distance - b.distance);
