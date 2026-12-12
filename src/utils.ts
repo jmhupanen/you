@@ -1,6 +1,6 @@
 // src/utils.ts
 
-function parseBrowser(ua: string): string {
+export function parseBrowser(ua: string): string {
   if (/Edg\/[\d.]+/.test(ua)) return `Edge ${ua.match(/Edg\/([\d]+)/)?.[1]}`;
   if (/OPR\/[\d.]+/.test(ua)) return `Opera ${ua.match(/OPR\/([\d]+)/)?.[1]}`;
   if (/SamsungBrowser\/[\d.]+/.test(ua)) return `Samsung Internet ${ua.match(/SamsungBrowser\/([\d]+)/)?.[1]}`;
@@ -338,6 +338,21 @@ export async function getLocation(): Promise<DashboardLocation> {
     country: text(info?.name?.common) ?? details.country ?? countryCode,
     timezone: details.timezone ?? text(info?.timezones?.[0]),
   };
+}
+
+export function getWeatherSymbol(weathercode: number | null, isDay: boolean | null): string {
+  if (weathercode === null || weathercode < 0 || weathercode > 99) return '';
+  if (weathercode <= 2 && isDay === null) return '';
+  if (weathercode === 0) return isDay ? '☀️' : '🌙';
+  if (weathercode <= 2) return isDay ? '🌤️' : '🌙';
+  if (weathercode === 3) return '☁️';
+  if (weathercode <= 48) return '🌫️';
+  if (weathercode <= 57) return '🌦️';
+  if (weathercode <= 67) return '🌧️';
+  if (weathercode <= 77) return '❄️';
+  if (weathercode <= 82) return '🌧️';
+  if (weathercode <= 86) return '🌨️';
+  return '⛈️';
 }
 
 interface ForecastResponse {

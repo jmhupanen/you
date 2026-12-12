@@ -40,7 +40,7 @@ Use Node.js 26 and npm. Run these commands from the project root.
 ```bash
 npm ci                       # Install locked dependencies
 npm run dev                  # Start the HTTPS development server
-node --test tests/*.test.mjs # Run offline radio and weather tests
+npm test                     # Run the offline regression suite
 npm run build                # Type-check and build into dist/
 npm run preview              # Serve the production build locally
 ```

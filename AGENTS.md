@@ -7,7 +7,7 @@ Use Node.js 26 from the repository root. The offline tests use Node’s built-in
 ```bash
 npm ci
 npm run dev
-node --test tests/*.test.mjs
+npm test
 npm run build
 npm run preview
 ```

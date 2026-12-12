@@ -1,22 +1,7 @@
 import { createWeatherRefresh } from './weatherRefresh';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { MapPin, RefreshCw, Thermometer, Wind } from 'lucide-react';
-import { getWeather, type DashboardLocation, type Weather } from './utils';
-
-function getWeatherSymbol(weathercode: number | null, isDay: boolean | null): string {
-  if (weathercode === null || weathercode < 0 || weathercode > 99) return '';
-  if (weathercode <= 2 && isDay === null) return '';
-  if (weathercode === 0) return isDay ? '☀️' : '🌙';
-  if (weathercode <= 2) return isDay ? '🌤️' : '🌙';
-  if (weathercode === 3) return '☁️';
-  if (weathercode <= 48) return '🌫️';
-  if (weathercode <= 57) return '🌦️';
-  if (weathercode <= 67) return '🌧️';
-  if (weathercode <= 77) return '❄️';
-  if (weathercode <= 82) return '🌧️';
-  if (weathercode <= 86) return '🌨️';
-  return '⛈️';
-}
+import { getWeather, getWeatherSymbol, type DashboardLocation, type Weather } from './utils';
 
 export function WeatherCard({ coords }: { coords: DashboardLocation | null | undefined }) {
   const [weather, setWeather] = useState<Weather | null>();
