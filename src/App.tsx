@@ -224,7 +224,10 @@ function App() {
       setOrientationSupport('unavailable');
       return;
     }
-    if (typeof (DeviceOrientationEvent as any).requestPermission === 'function') {
+    // Some non-iOS browsers also expose requestPermission. iPads can report a Mac user agent.
+    const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    if (isIOS && typeof (DeviceOrientationEvent as any).requestPermission === 'function') {
       setOrientationSupport('needs-permission');
       return;
     }
