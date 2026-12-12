@@ -1,3 +1,4 @@
+import { createWeatherRefresh } from './weatherRefresh';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { checkAdBlocker, getFingerprint, getLocation, getWeather, getGreeting, getCommonNames, getLocalStations, getLanguageFromCountryCode } from './utils';
 import { Globe, Wind, Thermometer, Monitor, Cpu, MapPin, Radio, Play, Pause, Volume2, VolumeX, RefreshCw, Network, Compass, BatteryCharging, Battery, Clock, Moon, Sun, ShieldAlert } from 'lucide-react';
@@ -38,9 +39,7 @@ function App() {
   // Weather Refresh State
   const [weatherTimestamp, setWeatherTimestamp] = useState<Date | null>(null);
   const [isWeatherUpdating, setIsWeatherUpdating] = useState(false);
-  const lastWeatherSlot = useRef<number>(-1);
-
-  const currentWeatherSlot = () => Math.floor((Math.floor(Date.now() / 1000) - 30) / 900);
+  const refreshWeather = useRef<(() => Promise<void>) | null>(null);
 
   // Theme State
   const [isDarkMode, setIsDarkMode] = useState(true);
@@ -99,53 +98,34 @@ function App() {
       setNames(null);
       setChannels([]);
     }
+  }, [coords]);
 
+  useEffect(() => {
+    if (coords === undefined) return;
     if (!coords) {
       setWeather(null);
       return;
     }
-    getWeather(coords.lat, coords.lon).then(result => {
-      setWeather(result);
-      setWeatherTimestamp(new Date());
-      lastWeatherSlot.current = currentWeatherSlot();
-    }, err => {
-      console.warn('Weather unavailable', err);
-      setWeather(null);
-    });
-  }, [coords]);
 
-  // Weather auto-refresh: poll every 30s, fetch only when a new 15-min slot begins (:00:30, :15:30, :30:30, :45:30)
-  useEffect(() => {
-    if (!coords) return;
-
-    const interval = setInterval(async () => {
-      if (currentWeatherSlot() <= lastWeatherSlot.current) return;
-      lastWeatherSlot.current = currentWeatherSlot();
-      try {
-        const w = await getWeather(coords.lat, coords.lon);
-        setWeather(w);
+    const scheduler = createWeatherRefresh(
+      () => getWeather(coords.lat, coords.lon),
+      result => {
+        setWeather(result);
         setWeatherTimestamp(new Date());
-      } catch (e) {
-        console.warn("Interval weather update failed", e);
-      }
-    }, 30000);
-
-    return () => clearInterval(interval);
+      },
+      error => {
+        console.warn('Weather unavailable', error);
+        setWeather(previous => previous ?? null);
+      },
+      setIsWeatherUpdating,
+    );
+    refreshWeather.current = scheduler.refresh;
+    void scheduler.refresh();
+    return () => {
+      scheduler.stop();
+      refreshWeather.current = null;
+    };
   }, [coords]);
-
-  const handleManualWeatherRefresh = async () => {
-    if (!coords || isWeatherUpdating) return;
-    setIsWeatherUpdating(true);
-    try {
-      const w = await getWeather(coords.lat, coords.lon);
-      setWeather(w);
-      setWeatherTimestamp(new Date());
-    } catch (e) {
-      console.warn("Manual weather update failed", e);
-    } finally {
-      setIsWeatherUpdating(false);
-    }
-  };
 
   // Battery monitoring
   useEffect(() => {
@@ -283,7 +263,7 @@ function App() {
               <h2>Current Weather</h2>
             </div>
             <button
-              onClick={handleManualWeatherRefresh}
+              onClick={() => refreshWeather.current?.()}
               className="refresh-btn"
               disabled={!coords || weather === undefined || isWeatherUpdating}
               title="Refresh Weather"
