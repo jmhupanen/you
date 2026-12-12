@@ -28,7 +28,7 @@ function getWeatherSymbol(weathercode: number, isDay: number): string {
 }
 
 function App() {
-  const [fingerprint] = useState(getFingerprint);
+  const [fingerprint, setFingerprint] = useState(getFingerprint);
   // Undefined means pending, null means unavailable.
   const [adBlocker, setAdBlocker] = useState<boolean | null>();
   const [coords, setCoords] = useState<Awaited<ReturnType<typeof getLocation>> | null>();
@@ -50,6 +50,20 @@ function App() {
     const handler = (e: MediaQueryListEvent) => setIsDarkMode(e.matches);
     mql.addEventListener('change', handler);
     return () => mql.removeEventListener('change', handler);
+  }, []);
+
+  useEffect(() => {
+    const updateConnectivity = () => {
+      const online = navigator.onLine;
+      setFingerprint(previous => previous.online === online ? previous : { ...previous, online });
+    };
+    window.addEventListener('online', updateConnectivity);
+    window.addEventListener('offline', updateConnectivity);
+    updateConnectivity();
+    return () => {
+      window.removeEventListener('online', updateConnectivity);
+      window.removeEventListener('offline', updateConnectivity);
+    };
   }, []);
 
   // Time state
@@ -272,6 +286,7 @@ function App() {
             </button>
           </div>
           <div className="card-body" style={{ width: '100%' }}>
+            {weather && isWeatherUpdating && <p role="status">Updating weather…</p>}
             {!weather && (
               <p role="status">{weather === undefined ? 'Loading weather…'
                 : coords ? 'Weather unavailable.' : 'Weather unavailable without a location.'}</p>
@@ -621,7 +636,7 @@ function App() {
               </div>
               <div className="detail-item">
                 <span className="label">Network Status</span>
-                <span className="value">
+                <span className="value" role="status">
                   <span className={`status-dot ${fingerprint.online ? 'online' : 'offline'}`}></span>
                   {fingerprint.online ? 'Online' : 'Offline'}
                 </span>
@@ -665,7 +680,7 @@ function App() {
 
                 {selectedChannel && (
                   <div className="player-container">
-                    <button className="play-btn" onClick={togglePlay}>
+                    <button className="play-btn" aria-label={isPlaying ? 'Pause' : 'Play'} onClick={togglePlay}>
                       {isPlaying ? <Pause className="text-purple" size={24} /> : <Play className="text-purple" size={24} />}
                     </button>
                     <div className="now-playing">
@@ -698,6 +713,7 @@ function App() {
                       )}
                       <input
                         type="range"
+                        aria-label="Volume"
                         min="0"
                         max="1"
                         step="0.01"
