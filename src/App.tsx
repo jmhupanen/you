@@ -731,7 +731,17 @@ function App() {
 
                 {selectedChannel && (
                   <audio
+                    key={selectedChannel.id}
                     ref={audioRef}
+                    preload="none"
+                    onError={e => {
+                      const audio = e.currentTarget;
+                      if (audio !== audioRef.current || !audio.error || audio.error.code === MediaError.MEDIA_ERR_ABORTED) return;
+                      const remaining = channels.filter(c => c.streamUrl !== selectedChannel.streamUrl);
+                      setIsPlaying(false);
+                      setChannels(remaining);
+                      setSelectedChannel(remaining[0] ?? null);
+                    }}
                     src={selectedChannel.streamUrl}
                     onPlay={() => setIsPlaying(true)}
                     onPause={() => setIsPlaying(false)}

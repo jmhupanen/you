@@ -7,8 +7,32 @@ function mockResponses(t, ...responses) {
 }
 
 function station(stationuuid, geo_lat, geo_long, name = stationuuid) {
-  return { stationuuid, name, geo_lat, geo_long };
+  return { stationuuid, name, geo_lat, geo_long, lastcheckok: 1, url_resolved: `https://radio.example/${stationuuid}` };
 }
+
+test('failed checks and invalid streams cannot displace working stations', async t => {
+  mockResponses(t, [
+    { ...station('broken', 60, 25, 'Local'), lastcheckok: 0 },
+    { ...station('empty'), url_resolved: '' },
+    { ...station('invalid'), url_resolved: 'bad URL' },
+    { ...station('unsupported'), url_resolved: 'ftp://radio.example/live' },
+    station('backup', 61, 25, 'Local'),
+    station('working'),
+  ]);
+  const stations = await getLocalStations('FI', 60, 25, 2);
+  assert.deepEqual(stations.map(s => s.id), ['backup', 'working']);
+});
+
+test('HLS stations are included only with native playback support', async t => {
+  const streams = [station('direct'), { ...station('playlist'), hls: 1 }];
+  mockResponses(t, streams, streams);
+  let support = '';
+  globalThis.Audio = class { canPlayType() { return support; } };
+  t.after(() => { delete globalThis.Audio; });
+  assert.deepEqual((await getLocalStations('FI', 60, 25)).map(s => s.id), ['direct']);
+  support = 'probably';
+  assert.deepEqual((await getLocalStations('FI', 60, 25)).map(s => s.id), ['direct', 'playlist']);
+});
 
 test('distance outranks popularity and missing coordinates sort last', async t => {
   mockResponses(t, [

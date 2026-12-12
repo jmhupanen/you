@@ -380,7 +380,22 @@ export async function getLocalStations(countryCode: string, lat: number, lon: nu
     const stations: any[] = await request(url, { headers: { 'User-Agent': 'you-app/1.0' } });
 
     const listener = parseCoordinates(lat, lon);
-    const withDist = stations.map(s => {
+    const audio = typeof Audio === 'undefined' ? null : new Audio();
+    const available = stations.filter(s => {
+      if (s?.lastcheckok !== 1 || typeof s.url_resolved !== 'string') return false;
+      let url: URL;
+      try {
+        url = new URL(s.url_resolved);
+      } catch {
+        return false;
+      }
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+      const hls = s.hls === 1 || /\.m3u8$/i.test(url.pathname);
+      return !hls || !audio || !!audio.canPlayType('application/vnd.apple.mpegurl')
+        || !!audio.canPlayType('application/x-mpegURL');
+    });
+
+    const withDist = available.map(s => {
       const station = parseCoordinates(s.geo_lat, s.geo_long);
       const distance = listener && station
         ? haversineDistance(listener.lat, listener.lon, station.lat, station.lon)
