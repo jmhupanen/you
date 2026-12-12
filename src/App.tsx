@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { getFingerprint, getLocation, getWeather, getGreeting, getCommonNames, getLocalStations, getLanguageFromCountryCode } from './utils';
-import { Globe, Wind, Thermometer, Monitor, Cpu, MapPin, Loader2, Radio, Play, Pause, Volume2, VolumeX, RefreshCw, Network, Compass, BatteryCharging, Battery, Clock, Moon, Sun, ShieldAlert } from 'lucide-react';
+import { checkAdBlocker, getFingerprint, getLocation, getWeather, getGreeting, getCommonNames, getLocalStations, getLanguageFromCountryCode } from './utils';
+import { Globe, Wind, Thermometer, Monitor, Cpu, MapPin, Radio, Play, Pause, Volume2, VolumeX, RefreshCw, Network, Compass, BatteryCharging, Battery, Clock, Moon, Sun, ShieldAlert } from 'lucide-react';
 import { FaWindows, FaApple, FaLinux, FaAndroid } from 'react-icons/fa';
 
 function PlatformIcon({ platform }: { platform: string }) {
@@ -27,9 +27,13 @@ function getWeatherSymbol(weathercode: number, isDay: number): string {
 }
 
 function App() {
-  const [loading, setLoading] = useState(true);
-  const [data, setData] = useState<any>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [fingerprint] = useState(getFingerprint);
+  // Undefined means pending, null means unavailable.
+  const [adBlocker, setAdBlocker] = useState<boolean | null>();
+  const [coords, setCoords] = useState<Awaited<ReturnType<typeof getLocation>> | null>();
+  const [greeting, setGreeting] = useState<string>();
+  const [names, setNames] = useState<Awaited<ReturnType<typeof getCommonNames>> | null>();
+  const [weather, setWeather] = useState<{ temperature: number; windspeed: number; weathercode: number; is_day: number } | null>();
 
   // Weather Refresh State
   const [weatherTimestamp, setWeatherTimestamp] = useState<Date | null>(null);
@@ -65,7 +69,7 @@ function App() {
   const [orientationSupport, setOrientationSupport] = useState<'checking' | 'available' | 'needs-permission' | 'denied' | 'unavailable'>('checking');
 
   // Radio State
-  const [channels, setChannels] = useState<any[]>([]);
+  const [channels, setChannels] = useState<Awaited<ReturnType<typeof getLocalStations>>>();
   const [selectedChannel, setSelectedChannel] = useState<any | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(0.15);
@@ -73,60 +77,53 @@ function App() {
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
-    async function loadData() {
-      try {
-        const fp = await getFingerprint();
-        let weather = null;
-        let coords = null;
-        let greeting = 'Hello';
-        let hasPredictedName = false;
+    checkAdBlocker().then(setAdBlocker, () => setAdBlocker(null));
+    getLocation().then(setCoords, err => {
+      console.warn('Location unavailable', err);
+      setCoords(null);
+    });
+  }, []);
 
-        try {
-          coords = await getLocation();
-          if (coords.country && coords.countryCode) {
-            const [fetchedGreeting, names] = await Promise.all([
-              getGreeting(coords.country),
-              getCommonNames(coords.countryCode)
-            ]);
-            greeting = `${fetchedGreeting}, ${names.maleName}/${names.femaleName}`;
-            hasPredictedName = true;
-          }
-          weather = await getWeather(coords.lat, coords.lon);
-        } catch (err: any) {
-          console.warn("Could not fetch location/weather", err);
-        }
+  useEffect(() => {
+    if (coords === undefined) return;
+    if (coords?.country) getGreeting(coords.country).then(setGreeting);
+    else setGreeting('Hello');
 
-        setData({
-          fingerprint: fp,
-          greeting,
-          hasPredictedName,
-          weather,
-          coords
-        });
-        if (weather) {
-          setWeatherTimestamp(new Date());
-          lastWeatherSlot.current = currentWeatherSlot();
-        }
-      } catch (err: any) {
-        setError(err.message || "An unexpected error occurred");
-      } finally {
-        setLoading(false);
-      }
+    if (coords?.countryCode) {
+      getCommonNames(coords.countryCode).then(setNames);
+      getLocalStations(coords.countryCode, coords.lat, coords.lon).then(stations => {
+        setChannels(stations);
+        setSelectedChannel(stations[0] ?? null);
+      });
+    } else {
+      setNames(null);
+      setChannels([]);
     }
 
-    loadData();
-  }, []);
+    if (!coords) {
+      setWeather(null);
+      return;
+    }
+    getWeather(coords.lat, coords.lon).then(result => {
+      setWeather(result);
+      setWeatherTimestamp(new Date());
+      lastWeatherSlot.current = currentWeatherSlot();
+    }, err => {
+      console.warn('Weather unavailable', err);
+      setWeather(null);
+    });
+  }, [coords]);
 
   // Weather auto-refresh: poll every 30s, fetch only when a new 15-min slot begins (:00:30, :15:30, :30:30, :45:30)
   useEffect(() => {
-    if (!data?.coords) return;
+    if (!coords) return;
 
     const interval = setInterval(async () => {
       if (currentWeatherSlot() <= lastWeatherSlot.current) return;
       lastWeatherSlot.current = currentWeatherSlot();
       try {
-        const w = await getWeather(data.coords.lat, data.coords.lon);
-        setData((prev: any) => ({ ...prev, weather: w }));
+        const w = await getWeather(coords.lat, coords.lon);
+        setWeather(w);
         setWeatherTimestamp(new Date());
       } catch (e) {
         console.warn("Interval weather update failed", e);
@@ -134,14 +131,14 @@ function App() {
     }, 30000);
 
     return () => clearInterval(interval);
-  }, [data?.coords]);
+  }, [coords]);
 
   const handleManualWeatherRefresh = async () => {
-    if (!data?.coords || isWeatherUpdating) return;
+    if (!coords || isWeatherUpdating) return;
     setIsWeatherUpdating(true);
     try {
-      const w = await getWeather(data.coords.lat, data.coords.lon);
-      setData((prev: any) => ({ ...prev, weather: w }));
+      const w = await getWeather(coords.lat, coords.lon);
+      setWeather(w);
       setWeatherTimestamp(new Date());
     } catch (e) {
       console.warn("Manual weather update failed", e);
@@ -178,18 +175,6 @@ function App() {
       }
     };
   }, []);
-
-  // Load local radio stations when coordinates are found
-  useEffect(() => {
-    if (data?.coords?.countryCode && Number.isFinite(data.coords.lat) && Number.isFinite(data.coords.lon)) {
-      async function loadStations() {
-        const stations = await getLocalStations(data.coords.countryCode, data.coords.lat, data.coords.lon);
-        setChannels(stations);
-        if (stations.length > 0) setSelectedChannel(stations[0]);
-      }
-      loadStations();
-    }
-  }, [data?.coords]);
 
   const togglePlay = () => {
     if (audioRef.current) {
@@ -266,26 +251,13 @@ function App() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="loader-container">
-        <Loader2 className="spinner" size={48} />
-        <h2>Analyzing your digital footprint...</h2>
-      </div>
-    );
-  }
-
-  if (error) {
-    return <div className="error-container"><h2>Error</h2><p>{error}</p></div>;
-  }
-
   return (
     <div className="dashboard">
       <header className="header">
         <div className="header-bg-glow"></div>
-        <h1>
-          <span className="greeting">{data.greeting}</span>
-          {data.hasPredictedName && (
+        <h1 aria-live="polite">
+          <span className="greeting">{greeting ?? 'Hello'}{names && `, ${names.maleName}/${names.femaleName}`}</span>
+          {names && (
             <span
               className="name-tooltip-trigger"
               data-tooltip="or whatever your name is"
@@ -295,45 +267,55 @@ function App() {
           )}
           <span className="greeting">!</span>
         </h1>
+        {(greeting === undefined || names === undefined) && (
+          <p role="status">{greeting === undefined && names === undefined ? 'Loading greeting and names…'
+            : greeting === undefined ? 'Loading greeting…' : 'Loading names…'}</p>
+        )}
         <p className="subtitle">Every website you visit knows this about you.</p>
       </header>
 
       <main className="grid">
-        {data.weather && (
-          <section className="card weather-card stagger-1">
-            <div className="card-bg-pulse"></div>
-            <div className="card-header" style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <Thermometer className="icon text-orange" />
-                <h2>Current Weather</h2>
-              </div>
-              <button
-                onClick={handleManualWeatherRefresh}
-                className="refresh-btn"
-                disabled={isWeatherUpdating}
-                title="Refresh Weather"
-              >
-                <RefreshCw size={18} className={`text-orange ${isWeatherUpdating ? 'spinning' : ''}`} />
-              </button>
+        <section className="card weather-card stagger-1">
+          <div className="card-bg-pulse"></div>
+          <div className="card-header" style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <Thermometer className="icon text-orange" />
+              <h2>Current Weather</h2>
             </div>
-            <div className="card-body" style={{ width: '100%' }}>
+            <button
+              onClick={handleManualWeatherRefresh}
+              className="refresh-btn"
+              disabled={!coords || weather === undefined || isWeatherUpdating}
+              title="Refresh Weather"
+            >
+              <RefreshCw size={18} className={`text-orange ${isWeatherUpdating ? 'spinning' : ''}`} />
+            </button>
+          </div>
+          <div className="card-body" style={{ width: '100%' }}>
+            {!weather && (
+              <p role="status">{weather === undefined ? 'Loading weather…'
+                : coords ? 'Weather unavailable.' : 'Weather unavailable without a location.'}</p>
+            )}
+            {weather && (
               <div className="weather-main">
-                <span className="weather-symbol">{getWeatherSymbol(data.weather.weathercode, data.weather.is_day)}</span>
-                <span className="temp">{data.weather.temperature}&deg;C</span>
-                <span className="wind"><Wind size={16} /> {data.weather.windspeed} km/h</span>
+                <span className="weather-symbol">{getWeatherSymbol(weather.weathercode, weather.is_day)}</span>
+                <span className="temp">{weather.temperature}&deg;C</span>
+                <span className="wind"><Wind size={16} /> {weather.windspeed} km/h</span>
               </div>
+            )}
+            {coords && (
               <div className="location-info">
                 <MapPin size={16} />
-                <span>{data.coords?.countryCode ? `${data.coords.countryCode} · ` : ''}Lat: {data.coords?.lat.toFixed(2)}, Lon: {data.coords?.lon.toFixed(2)}</span>
+                <span>{coords?.countryCode ? `${coords.countryCode} · ` : ''}Lat: {coords?.lat.toFixed(2)}, Lon: {coords?.lon.toFixed(2)}</span>
               </div>
-              {weatherTimestamp && (
-                <div className="timestamp-info" style={{ marginTop: '1rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                  Last updated: {weatherTimestamp.toLocaleTimeString()}
-                </div>
-              )}
-            </div>
-          </section>
-        )}
+            )}
+            {weatherTimestamp && (
+              <div className="timestamp-info" style={{ marginTop: '1rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                Last updated: {weatherTimestamp.toLocaleTimeString()}
+              </div>
+            )}
+          </div>
+        </section>
 
         <section className="card datetime-card stagger-1">
           <div className="card-header">
@@ -342,7 +324,7 @@ function App() {
           </div>
           <div className="card-body">
             {(() => {
-              const tz = data.coords?.timezone || data.fingerprint?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+              const tz = coords?.timezone || fingerprint?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
               let timeString = '';
               let dateString = '';
               let timeZoneName = '';
@@ -350,7 +332,7 @@ function App() {
               let isSummerTime = false;
 
               try {
-                const locationLang = getLanguageFromCountryCode(data.coords?.countryCode);
+                const locationLang = getLanguageFromCountryCode(coords?.countryCode);
                 const locale = locationLang || 'en-US';
 
                 const partsStr = new Intl.DateTimeFormat('en-US', {
@@ -436,19 +418,6 @@ function App() {
           </div>
         </section>
 
-        {/* Unless geolocation fails, show info. If fails, show fallback message */}
-        {!data.weather && (
-          <section className="card weather-card warning-card stagger-1">
-            <div className="card-header">
-              <MapPin className="icon text-yellow" />
-              <h2>Location Data</h2>
-            </div>
-            <div className="card-body">
-              <p>Geolocation access was denied or unavailable. Weather features are disabled.</p>
-            </div>
-          </section>
-        )}
-
         <section className="card device-card stagger-2">
           <div className="card-header">
             <Monitor className="icon text-blue" />
@@ -464,15 +433,15 @@ function App() {
             </div>
             <div className="detail-item">
               <span className="label">Platform</span>
-              <span className="value" style={{ display: 'flex', alignItems: 'center' }}><PlatformIcon platform={data.fingerprint.platform} />{data.fingerprint.platform}</span>
+              <span className="value" style={{ display: 'flex', alignItems: 'center' }}><PlatformIcon platform={fingerprint.platform} />{fingerprint.platform}</span>
             </div>
             <div className="detail-item">
               <span className="label">Resolution</span>
-              <span className="value">{data.fingerprint.screenResolution}</span>
+              <span className="value">{fingerprint.screenResolution}</span>
             </div>
             <div className="detail-item">
               <span className="label">Color Depth</span>
-              <span className="value">{data.fingerprint.colorDepth}-bit</span>
+              <span className="value">{fingerprint.colorDepth}-bit</span>
             </div>
           </div>
         </section>
@@ -485,11 +454,11 @@ function App() {
           <div className="card-body details-grid">
             <div className="detail-item">
               <span className="label">Logical Cores</span>
-              <span className="value">{data.fingerprint.hardwareConcurrency}</span>
+              <span className="value">{fingerprint.hardwareConcurrency}</span>
             </div>
             <div className="detail-item">
               <span className="label">Device Memory</span>
-              <span className="value">{data.fingerprint.deviceMemory}</span>
+              <span className="value">{fingerprint.deviceMemory}</span>
             </div>
             {battery && (
               <div className="detail-item">
@@ -507,12 +476,12 @@ function App() {
             )}
             <div className="detail-item">
               <span className="label">Timezone</span>
-              <span className="value truncate">{data.fingerprint.timezone}</span>
+              <span className="value truncate">{fingerprint.timezone}</span>
             </div>
-            {data.fingerprint.gpu && (
+            {fingerprint.gpu && (
               <div className="detail-item full-width">
                 <span className="label">GPU</span>
-                <span className="value">{data.fingerprint.gpu}</span>
+                <span className="value">{fingerprint.gpu}</span>
               </div>
             )}
           </div>
@@ -524,28 +493,29 @@ function App() {
             <h2>Connection</h2>
           </div>
           <div className="card-body details-grid">
-            {data.coords?.ip && (
+            {!coords && <p role="status">{coords === undefined ? 'Loading location…' : 'Location unavailable.'}</p>}
+            {coords?.ip && (
               <div className="detail-item">
                 <span className="label">IP Address</span>
-                <span className="value code-like">{data.coords.ip}</span>
+                <span className="value code-like">{coords.ip}</span>
               </div>
             )}
-            {data.coords?.isp && (
+            {coords?.isp && (
               <div className="detail-item">
                 <span className="label">ISP</span>
-                <span className="value truncate">{data.coords.isp}</span>
+                <span className="value truncate">{coords.isp}</span>
               </div>
             )}
-            {data.coords?.city && (
+            {coords?.city && (
               <div className="detail-item">
                 <span className="label">City</span>
-                <span className="value">{data.coords.city}{data.coords.region ? `, ${data.coords.region}` : ''}</span>
+                <span className="value">{coords.city}{coords.region ? `, ${coords.region}` : ''}</span>
               </div>
             )}
-            {data.fingerprint.connectionType && (
+            {fingerprint.connectionType && (
               <div className="detail-item">
                 <span className="label">Link Type</span>
-                <span className="value">{data.fingerprint.connectionType.toUpperCase()}{data.fingerprint.downlink != null ? ` · ${data.fingerprint.downlink} Mbps` : ''}</span>
+                <span className="value">{fingerprint.connectionType.toUpperCase()}{fingerprint.downlink != null ? ` · ${fingerprint.downlink} Mbps` : ''}</span>
               </div>
             )}
           </div>
@@ -650,54 +620,56 @@ function App() {
           <div className="card-body">
             <div className="detail-item full-width">
               <span className="label">User Agent</span>
-              <span className="value code-like">{data.fingerprint.userAgent}</span>
+              <span className="value code-like">{fingerprint.userAgent}</span>
             </div>
             <div className="details-grid mt-4">
               <div className="detail-item">
                 <span className="label">Browser</span>
-                <span className="value">{data.fingerprint.browser}</span>
+                <span className="value">{fingerprint.browser}</span>
               </div>
               <div className="detail-item">
                 <span className="label">Primary Language</span>
-                <span className="value">{data.fingerprint.language}</span>
+                <span className="value">{fingerprint.language}</span>
               </div>
               <div className="detail-item">
                 <span className="label">Accepted Languages</span>
-                <span className="value truncate">{data.fingerprint.languages}</span>
+                <span className="value truncate">{fingerprint.languages}</span>
               </div>
               <div className="detail-item">
                 <span className="label">Cookies Enabled</span>
-                <span className="value">{data.fingerprint.cookiesEnabled ? 'Yes' : 'No'}</span>
+                <span className="value">{fingerprint.cookiesEnabled ? 'Yes' : 'No'}</span>
               </div>
               <div className="detail-item">
                 <span className="label">Network Status</span>
                 <span className="value">
-                  <span className={`status-dot ${data.fingerprint.online ? 'online' : 'offline'}`}></span>
-                  {data.fingerprint.online ? 'Online' : 'Offline'}
+                  <span className={`status-dot ${fingerprint.online ? 'online' : 'offline'}`}></span>
+                  {fingerprint.online ? 'Online' : 'Offline'}
                 </span>
               </div>
               <div className="detail-item">
                 <span className="label">Ad Blocker / Filter</span>
-                <span className="value" style={{ display: 'flex', alignItems: 'center', gap: '6px', color: data.fingerprint.adBlocker ? 'var(--accent-orange)' : 'var(--accent-green)' }}>
-                  {data.fingerprint.adBlocker && <ShieldAlert size={16} />}
-                  {data.fingerprint.adBlocker ? 'Detected (Active)' : 'Not Detected'}
+                <span className="value" style={{ display: 'flex', alignItems: 'center', gap: '6px', color: adBlocker == null ? 'inherit' : adBlocker ? 'var(--accent-orange)' : 'var(--accent-green)' }}>
+                  {adBlocker && <ShieldAlert size={16} />}
+                  {adBlocker === undefined ? 'Checking…' : adBlocker === null ? 'Unavailable' : adBlocker ? 'Detected (Active)' : 'Not Detected'}
                 </span>
               </div>
               <div className="detail-item">
                 <span className="label">Referred From</span>
-                <span className="value" style={{ wordBreak: 'break-all' }}>{data.fingerprint.referrer || 'Direct'}</span>
+                <span className="value" style={{ wordBreak: 'break-all' }}>{fingerprint.referrer || 'Direct'}</span>
               </div>
             </div>
           </div>
         </section>
 
-        {channels.length > 0 && (
-          <section className="card radio-card stagger-7">
-            <div className="card-header">
-              <Radio className="icon text-purple" />
-              <h2>Local Radio Streams</h2>
-            </div>
-            <div className="card-body">
+        <section className="card radio-card stagger-7">
+          <div className="card-header">
+            <Radio className="icon text-purple" />
+            <h2>Local Radio Streams</h2>
+          </div>
+          <div className="card-body">
+            {!channels?.length ? (
+              <p role="status">{channels === undefined ? 'Loading stations…' : 'No local stations available.'}</p>
+            ) : (
               <div className="radio-controls">
                 <div className="channel-list">
                   {channels.map(c => (
@@ -766,9 +738,9 @@ function App() {
                   />
                 )}
               </div>
-            </div>
-          </section>
-        )}
+            )}
+          </div>
+        </section>
       </main>
     </div>
   );

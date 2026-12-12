@@ -75,23 +75,6 @@ body {
     text-overflow: ellipsis;
 }
 
-/* Loader */
-.loader-container,
-.error-container {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    height: 60vh;
-    text-align: center;
-}
-
-.spinner {
-    animation: spin 1s linear infinite;
-    color: var(--accent-blue);
-    margin-bottom: 1.5rem;
-}
-
 @keyframes spin {
     from {
         transform: rotate(0deg);

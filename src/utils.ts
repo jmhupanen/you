@@ -219,7 +219,7 @@ async function checkScriptBlocked(parentSignal: AbortSignal): Promise<boolean> {
   return false;
 }
 
-async function checkAdBlocker(): Promise<boolean> {
+export async function checkAdBlocker(): Promise<boolean> {
   const controller = new AbortController();
   const detected = await raceTrue([
     checkCosmeticBlocked(controller.signal),
@@ -230,11 +230,9 @@ async function checkAdBlocker(): Promise<boolean> {
   return detected;
 }
 
-export async function getFingerprint() {
+export function getFingerprint() {
   const nav = window.navigator as any;
   const conn = (navigator as any).connection;
-
-  const adBlocker = await checkAdBlocker();
 
   return {
     gpu: getGPUInfo(),
@@ -253,7 +251,6 @@ export async function getFingerprint() {
     referrer: document.referrer || null,
     connectionType: conn?.effectiveType || null,
     downlink: conn?.downlink ?? null,
-    adBlocker,
   };
 }
 
@@ -268,11 +265,19 @@ function parseCoordinates(latitude: unknown, longitude: unknown) {
   return lat !== null && lon !== null ? { lat, lon } : null;
 }
 
-export async function getLocation(): Promise<{ lat: number, lon: number, countryCode?: string, country?: string, ip?: string, isp?: string, city?: string, region?: string, timezone?: string }> {
-  const geoRes = await fetch('https://get.geojs.io/v1/ip/geo.json');
-  if (!geoRes.ok) throw new Error('Failed to fetch from GeoJS API');
+const REQUEST_TIMEOUT_MS = 8000;
 
-  const geoData = await geoRes.json();
+async function request(url: string, options?: { format?: 'json'; headers?: HeadersInit }): Promise<any>;
+async function request(url: string, options: { format: 'text' }): Promise<string>;
+async function request(url: string, { format = 'json', headers }: { format?: 'json' | 'text'; headers?: HeadersInit } = {}) {
+  // The signal also bounds reading the body if the server only sends headers.
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`${new URL(url).hostname} returned HTTP ${response.status}`);
+  return format === 'text' ? response.text() : response.json();
+}
+
+export async function getLocation(): Promise<{ lat: number, lon: number, countryCode?: string, country?: string, ip?: string, isp?: string, city?: string, region?: string, timezone?: string }> {
+  const geoData = await request('https://get.geojs.io/v1/ip/geo.json');
   const countryCode = geoData.country_code;
   const country = geoData.country;
   const ip = geoData.ip || null;
@@ -287,8 +292,7 @@ export async function getLocation(): Promise<{ lat: number, lon: number, country
 
   // Fallback: Fetch coordinates using restcountries API by country code
   if (countryCode) {
-    const countryRes = await fetch(`https://restcountries.com/v3.1/alpha/${countryCode}`);
-    const countryInfo = await countryRes.json();
+    const countryInfo = await request(`https://restcountries.com/v3.1/alpha/${countryCode}`);
     const capital = countryInfo[0].capitalInfo?.latlng;
     const center = countryInfo[0].latlng;
     const fallback = parseCoordinates(capital?.[0], capital?.[1]) ?? parseCoordinates(center?.[0], center?.[1]);
@@ -304,21 +308,17 @@ export async function getLocation(): Promise<{ lat: number, lon: number, country
 
 export async function getWeather(lat: number, lon: number) {
   // Using Open-Meteo API which is free and doesn't require an API key
-  const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`);
-  if (!res.ok) throw new Error('Failed to fetch weather');
-  const data = await res.json();
+  const data = await request(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`);
+  if (!Number.isFinite(data.current_weather?.temperature)) throw new Error('Missing current weather');
   return data.current_weather;
 }
 
 export async function getGreeting(country: string) {
   try {
-    const res = await fetch(`https://raw.githubusercontent.com/novellac/multilanguage-hello-json/master/hello.json`);
-    if (res.ok) {
-      const data = await res.json();
-      const match = Object.values(data).find((v: any) => v.country === country);
-      if (match && (match as any).hello) {
-        return (match as any).hello;
-      }
+    const data = await request(`https://raw.githubusercontent.com/novellac/multilanguage-hello-json/master/hello.json`);
+    const match = Object.values(data).find((v: any) => v.country === country);
+    if (match && (match as any).hello) {
+      return (match as any).hello;
     }
   } catch (err) {
     console.warn("Could not fetch greeting from multilanguage-hello-json", err);
@@ -330,35 +330,32 @@ export async function getCommonNames(countryCode: string) {
   let maleName = 'John';
   let femaleName = 'Jane';
   try {
-    const res = await fetch('https://raw.githubusercontent.com/sigpwned/popular-names-by-country-dataset/master/common-forenames-by-country.csv');
-    if (res.ok) {
-      const text = await res.text();
-      const lines = text.split('\n');
-      let foundM = false;
-      let foundF = false;
+    const text = await request('https://raw.githubusercontent.com/sigpwned/popular-names-by-country-dataset/master/common-forenames-by-country.csv', { format: 'text' });
+    const lines = text.split('\n');
+    let foundM = false;
+    let foundF = false;
 
-      for (const line of lines) {
-        if (line.startsWith(countryCode + ',')) {
-          const parts = line.split(',');
-          if (parts.length >= 12) {
-            const index = parts[7];
-            const gender = parts[9];
-            const name = parts[11].trim();
+    for (const line of lines) {
+      if (line.startsWith(countryCode + ',')) {
+        const parts = line.split(',');
+        if (parts.length >= 12) {
+          const index = parts[7];
+          const gender = parts[9];
+          const name = parts[11].trim();
 
-            if (index === '1') {
-              if (gender === 'M' && !foundM) {
-                maleName = name;
-                foundM = true;
-              }
-              if (gender === 'F' && !foundF) {
-                femaleName = name;
-                foundF = true;
-              }
+          if (index === '1') {
+            if (gender === 'M' && !foundM) {
+              maleName = name;
+              foundM = true;
+            }
+            if (gender === 'F' && !foundF) {
+              femaleName = name;
+              foundF = true;
             }
           }
         }
-        if (foundM && foundF) break;
       }
+      if (foundM && foundF) break;
     }
   } catch (err) {
     console.warn("Could not fetch common names from CSV", err);
@@ -380,9 +377,7 @@ function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
 export async function getLocalStations(countryCode: string, lat: number, lon: number, limit = 20) {
   try {
     const url = `https://de1.api.radio-browser.info/json/stations/search?countrycode=${countryCode}&limit=40&order=clickcount&reverse=true&hidebroken=true`;
-    const res = await fetch(url, { headers: { 'User-Agent': 'you-app/1.0' } });
-    if (!res.ok) throw new Error('Fetch stations failed');
-    const stations: any[] = await res.json();
+    const stations: any[] = await request(url, { headers: { 'User-Agent': 'you-app/1.0' } });
 
     const listener = parseCoordinates(lat, lon);
     const withDist = stations.map(s => {
