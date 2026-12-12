@@ -1,44 +1,45 @@
 # You
 
-A single-page app that reveals what your browser exposes about you — your device, location, weather, and nearby radio stations. No backend, no API keys, no tracking.
+Discover what your browser reveals about you.
 
-## Features
+This dashboard uses Preact, TypeScript and Vite. It runs in the browser without an application backend or API keys. Several features contact third parties automatically.
 
-- **Device Signature** — OS/platform (with icon), screen resolution, color depth
-- **System Capabilities** — logical CPU cores, device memory, timezone
-- **Browser Footprint** — user agent, language settings, cookie status, network status
-- **Location & Weather** — IP geolocation via GeoJS, current conditions via Open-Meteo, with automatic and manual refresh
-- **Local Radio** — top stations for your country via Radio Browser, sorted by proximity where available, with station favicon, homepage link, in-page audio player and volume control
-- **Localized greeting** — says hello in your country's language and guesses common local names
+## What loads when
 
-## APIs used (all free, no keys required)
+The dashboard immediately shows local details such as screen resolution, CPU count, browser language and time zone. Battery and orientation readings depend on browser support and permissions. Device details remain visible if network requests fail.
 
-| Data           | Source                                                                                           |
-| -------------- | ------------------------------------------------------------------------------------------------ |
-| IP geolocation | [GeoJS](https://get.geojs.io) → fallback [restcountries](https://restcountries.com)              |
-| Weather        | [Open-Meteo](https://open-meteo.com)                                                             |
-| Local greeting | [multilanguage-hello-json](https://github.com/novellac/multilanguage-hello-json)                 |
-| Common names   | [popular-names-by-country-dataset](https://github.com/sigpwned/popular-names-by-country-dataset) |
-| Radio streams  | [Radio Browser](https://www.radio-browser.info)                                                  |
+The app checks for ad blocking and looks up your approximate location by IP in parallel. Once location resolves, the greeting, common names, weather and radio stations load independently as their inputs become available. If location fails, the greeting stays at “Hello” and the location-dependent features show fallbacks.
+
+Weather loads immediately once coordinates are available. It refreshes 30 seconds after each quarter hour (for example, 10:00:30 and 10:15:30). You can also refresh manually. Failed requests keep the last successful reading and retry after 30 seconds.
+
+Radio Browser supplies popular stations in your country. The app sorts them by distance locally, puts stations with unknown distances last and selects the first station. Press Play to listen.
+
+## External requests and privacy
+
+Each host you contact can see your public IP address and browser request headers. Depending on browser settings, these may include a referrer or cookies. The app does not upload the collected device profile as a report.
+
+| Service | When contacted | What the browser requests or sends |
+| --- | --- | --- |
+| Google Fonts | When the page styles load | Styles for Inter and JetBrains Mono from `fonts.googleapis.com` and font files from `fonts.gstatic.com` as needed. |
+| GeoJS | On startup | An IP lookup at `get.geojs.io`. GeoJS estimates location from the request IP. |
+| REST Countries | Only if GeoJS returns a country code but no valid coordinates | The country code to look up the capital’s coordinates or, failing that, the country center. |
+| AppNexus, Amazon Ads, Carbon Ads, Google DoubleClick and Google AdSense | During the startup ad blocker check if the browser reports it is online | Requests to fixed ad URLs. The check also loads Google’s `adsbygoogle.js`, which can run in the page and make further requests. |
+| GeoJS, Open-Meteo and GitHub | If an ad request appears blocked and the browser reports it is online | Connectivity checks using the IP lookup, a forecast for fixed coordinates (0, 0) and the greetings file. |
+| GitHub (`raw.githubusercontent.com`) | After location supplies a country name for greetings or a country code for names | The full [greetings JSON](https://github.com/novellac/multilanguage-hello-json) and [common names CSV](https://github.com/sigpwned/popular-names-by-country-dataset). The browser matches the country locally. |
+| Open-Meteo | On initial weather load, automatic and manual refreshes, and retries | Approximate latitude and longitude for current conditions. |
+| [Radio Browser](https://www.radio-browser.info) | Once a country code is available from the location lookup | Country code and station search options. The search omits listener coordinates. |
+| Station and media hosts | On station selection, playback or link clicks | The selected station’s icon may load immediately. The audio element requests no preload. Playback requests the stream, and clicking the station link opens its homepage. |
 
 ## Development
 
-```bash
-npm run dev      # Start dev server with HMR
-npm run build    # TypeScript check + production build
-npm run preview  # Serve the production build locally
-```
-
-## Unit tests
-
-From the project root, run the tests with a version of Node.js that supports running TypeScript directly (tested with Node.js 26).
+Use Node.js 26 and npm. Run these commands from the project root.
 
 ```bash
-node --test tests/*.test.mjs
+npm ci                       # Install locked dependencies
+npm run dev                  # Start the HTTPS development server
+node --test tests/*.test.mjs # Run offline radio and weather tests
+npm run build                # Type-check and build into dist/
+npm run preview              # Serve the production build locally
 ```
 
-The tests run offline with Node's built-in test runner.
-
-## Deployment
-
-Built with `base: './'` in `vite.config.ts` for GitHub Pages compatibility. For a non-root path, set `base` to `'/REPO_NAME/'`.
+Deploy the contents of `dist/` to a static host such as GitHub Pages. Vite uses `base: './'` for relative asset URLs.

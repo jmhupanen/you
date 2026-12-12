@@ -251,7 +251,7 @@ function App() {
           <p role="status">{greeting === undefined && names === undefined ? 'Loading greeting and names…'
             : greeting === undefined ? 'Loading greeting…' : 'Loading names…'}</p>
         )}
-        <p className="subtitle">Every website you visit knows this about you.</p>
+        <p className="subtitle">Discover what your browser reveals about you.</p>
       </header>
 
       <main className="grid">
